@@ -16,11 +16,17 @@ final class XmppPersonalEventing
         return $node . '+notify';
     }
 
-    public static function publishRequest(string $id, string $node, ?string $itemId, string $payloadXml, XmppJid|string|null $to = null): string
+    public static function publishRequest(string $id, string $node, ?string $itemId, string $payloadXml, XmppJid|string|null $to = null, array $options = []): string
     {
         $itemAttributes = XmppXml::attributes(['id' => $itemId]);
         $payload = '<pubsub xmlns="' . XmppXml::PUBSUB_NS . '"><publish node="' . XmppXml::escape($node)
-            . '"><item' . $itemAttributes . '>' . $payloadXml . '</item></publish></pubsub>';
+            . '"><item' . $itemAttributes . '>' . $payloadXml . '</item></publish>';
+        if ($options !== []) {
+            $fields = [['var' => 'FORM_TYPE', 'type' => 'hidden', 'values' => ['http://jabber.org/protocol/pubsub#publish-options']]];
+            foreach ($options as $name => $value) $fields[] = ['var' => $name, 'values' => [(string)$value]];
+            $payload .= '<publish-options>' . XmppDataForm::formElement($fields, 'submit') . '</publish-options>';
+        }
+        $payload .= '</pubsub>';
         return XmppStanza::iq('set', $id, $payload, $to);
     }
 

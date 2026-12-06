@@ -81,7 +81,6 @@ public sealed record XmppOmemoLocalDevice(
 {
     public static XmppOmemoLocalDevice Create(
         uint deviceId,
-        string signedPreKeySignature,
         uint signedPreKeyId = 1,
         uint firstOneTimePreKeyId = 1,
         int oneTimePreKeyCount = 100)
@@ -91,12 +90,15 @@ public sealed record XmppOmemoLocalDevice(
             throw new ArgumentOutOfRangeException(nameof(oneTimePreKeyCount));
         }
 
+        var identity = XmppOmemoX3DhAgreement.GenerateIdentityKeyPair();
+        var signedPreKey = XmppOmemoX3DhAgreement.GenerateKeyPair(XmppOmemoX25519KeyUse.SignedPreKey, signedPreKeyId);
+        var signature = Convert.ToBase64String(XmppOmemoIdentity.Sign(identity, Convert.FromBase64String(signedPreKey.PublicKey)));
         return new XmppOmemoLocalDevice(
             deviceId,
-            XmppOmemoX3DhAgreement.GenerateIdentityKeyPair(),
-            XmppOmemoX3DhAgreement.GenerateKeyPair(XmppOmemoX25519KeyUse.SignedPreKey, signedPreKeyId),
+            identity,
+            signedPreKey,
             signedPreKeyId,
-            signedPreKeySignature,
+            signature,
             Enumerable.Range(0, oneTimePreKeyCount)
                 .Select(offset => XmppOmemoX3DhAgreement.GenerateOneTimePreKeyPair(firstOneTimePreKeyId + (uint)offset))
                 .ToArray());
@@ -146,6 +148,10 @@ public sealed record XmppOmemoLocalDevice(
 
     private void Validate()
     {
+        XmppOmemoIdentity.Validate(IdentityKeyPair);
+        if (!XmppOmemoIdentity.Verify(Convert.FromBase64String(IdentityKeyPair.PublicKey),
+                Convert.FromBase64String(SignedPreKeyPair.PublicKey), Convert.FromBase64String(SignedPreKeySignature)))
+            throw new InvalidOperationException("Invalid local signed pre-key signature.");
         ArgumentException.ThrowIfNullOrWhiteSpace(SignedPreKeySignature);
         ValidateKey(IdentityKeyPair, XmppOmemoX25519KeyUse.Identity, nameof(IdentityKeyPair));
         ValidateKey(SignedPreKeyPair, XmppOmemoX25519KeyUse.SignedPreKey, nameof(SignedPreKeyPair));

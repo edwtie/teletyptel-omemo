@@ -11,6 +11,10 @@ using System.Xml.Linq;
 
 var tests = new (string Name, Action Test)[]
 {
+    ("OMEMO audit: Ed25519 signatures and validated curve conversion", AuditReadinessTests.IdentityAndSignatures),
+    ("OMEMO audit: exact AD, mandatory signatures and prekeys", AuditReadinessTests.HandshakeProfile),
+    ("OMEMO audit: protobuf transport and malformed wire rejection", AuditReadinessTests.MalformedWire),
+    ("OMEMO audit: authenticated sessions, SCE, replay, prekey consumption and guard", AuditReadinessTests.SessionAndSce),
     ("XMPP OMEMO serializes encrypted message and parses devices", XmppOmemoSerializesEncryptedMessageAndParsesDevices),
     ("XMPP OMEMO parses bundle and current wire message", XmppOmemoParsesBundleAndCurrentWireMessage),
     ("XMPP OMEMO encrypts and decrypts payload", XmppOmemoEncryptsAndDecryptsPayload),
@@ -125,7 +129,7 @@ static void XmppOmemoParsesBundleAndCurrentWireMessage()
 
     True(publishXml.Contains("node=\"urn:xmpp:omemo:2:bundles\"", StringComparison.Ordinal));
     True(publishXml.Contains("item id=\"456\"", StringComparison.Ordinal));
-    True(publishXml.Contains("signedPreKeyId=\"77\"", StringComparison.Ordinal));
+    True(publishXml.Contains("id=\"77\"", StringComparison.Ordinal));
 
     True(XmppIq.TryParse("""
         <iq xmlns="jabber:client" type="result" id="bundle-1">
@@ -133,12 +137,12 @@ static void XmppOmemoParsesBundleAndCurrentWireMessage()
             <items node="urn:xmpp:omemo:2:bundles">
               <item id="456">
                 <bundle xmlns="urn:xmpp:omemo:2">
-                  <signedPreKeyPublic signedPreKeyId="77">AQIDBA==</signedPreKeyPublic>
-                  <signedPreKeySignature>BQYHCA==</signedPreKeySignature>
-                  <identityKey>CQoLDA==</identityKey>
+                  <spk id="77">AQIDBA==</spk>
+                  <spks>BQYHCA==</spks>
+                  <ik>CQoLDA==</ik>
                   <prekeys>
-                    <preKeyPublic preKeyId="10">DQ4PEA==</preKeyPublic>
-                    <preKeyPublic preKeyId="11">ERITFA==</preKeyPublic>
+                    <pk id="10">DQ4PEA==</pk>
+                    <pk id="11">ERITFA==</pk>
                   </prekeys>
                 </bundle>
               </item>
@@ -369,7 +373,7 @@ static void XmppOmemoLocalDevicePublishesBundleAndConsumesPreKeys()
     var store = new XmppOmemoLocalDeviceStore();
     var device = XmppOmemoLocalDevice.Create(
         deviceId: 42,
-        signedPreKeySignature: Convert.ToBase64String([9, 8, 7, 6]),
+
         signedPreKeyId: 77,
         firstOneTimePreKeyId: 1000,
         oneTimePreKeyCount: 3);
@@ -387,7 +391,7 @@ static void XmppOmemoLocalDevicePublishesBundleAndConsumesPreKeys()
     var bundleXml = publishRequests[1].ToXml().ToString(SaveOptions.DisableFormatting);
     True(bundleXml.Contains("node=\"urn:xmpp:omemo:2:bundles\"", StringComparison.Ordinal));
     True(bundleXml.Contains("item id=\"42\"", StringComparison.Ordinal));
-    True(bundleXml.Contains("signedPreKeyId=\"77\"", StringComparison.Ordinal));
+    True(bundleXml.Contains("id=\"77\"", StringComparison.Ordinal));
     True(XmppOmemoBundle.TryParse(
         publishRequests[1].Payload!.Descendants(XName.Get("bundle", XmppOmemo.NamespaceName)).Single(),
         out var parsedBundle));
@@ -433,7 +437,7 @@ static async Task RunXmppOmemoEncryptedLocalDeviceFileProtectsPrivateKeysAsync()
         var store = new XmppOmemoLocalDeviceStore();
         var device = XmppOmemoLocalDevice.Create(
             deviceId: 77,
-            signedPreKeySignature: Convert.ToBase64String([1, 3, 3, 7]),
+
             signedPreKeyId: 55,
             firstOneTimePreKeyId: 900,
             oneTimePreKeyCount: 2);
@@ -519,7 +523,7 @@ static async Task RunXmppOmemoWindowsSecretVaultProtectsKeyStorePassphraseAsync(
         var store = new XmppOmemoLocalDeviceStore();
         var device = XmppOmemoLocalDevice.Create(
             deviceId: 88,
-            signedPreKeySignature: Convert.ToBase64String([4, 3, 2, 1]),
+
             oneTimePreKeyCount: 1);
         store.AddOrUpdate(device);
 
@@ -691,11 +695,10 @@ static void XmppOmemoX3DhValidatesKeysAndDerivesSecret()
     True(invalidValidation.Issues.Any(issue => issue.Contains("duplicate preKeyId 10", StringComparison.Ordinal)));
 
     var associatedData = XmppOmemoX3Dh.CreateAssociatedData(
-        "AQIDBA==",
-        "BQYHCA==",
-        "alice@example.org",
-        "bob@example.org");
-    Equal("AQIDBAUGBwhhbGljZUBleGFtcGxlLm9yZwpib2JAZXhhbXBsZS5vcmc=", Convert.ToBase64String(associatedData));
+        Convert.ToBase64String(Enumerable.Repeat((byte)1, 32).ToArray()),
+        Convert.ToBase64String(Enumerable.Repeat((byte)2, 32).ToArray()));
+    Equal(64, associatedData.Length);
+    True(associatedData.Take(32).All(b => b == 1) && associatedData.Skip(32).All(b => b == 2));
 
     byte[] dh1 = [0x10, 0x11, 0x12, 0x13];
     byte[] dh2 = [0x20, 0x21, 0x22, 0x23];
@@ -726,7 +729,7 @@ static void XmppOmemoX3DhAgreementMatchesInitiatorAndResponder()
     var bobBundle = new XmppOmemoBundle(
         bobSignedPreKey.PublicKey,
         SignedPreKeyId: 77,
-        SignedPreKeySignature: Convert.ToBase64String([1, 2, 3, 4]),
+        SignedPreKeySignature: Convert.ToBase64String(XmppOmemoIdentity.Sign(bobIdentity, Convert.FromBase64String(bobSignedPreKey.PublicKey))),
         bobIdentity.PublicKey,
         [new XmppOmemoPreKey(7001, bobOneTimePreKey.PublicKey)]);
 
@@ -755,24 +758,14 @@ static void XmppOmemoX3DhAgreementMatchesInitiatorAndResponder()
     Equal(Convert.ToBase64String(aliceAgreement.SharedSecret), Convert.ToBase64String(bobAgreement.SharedSecret));
     Equal(Convert.ToBase64String(aliceAgreement.AssociatedData), Convert.ToBase64String(bobAgreement.AssociatedData));
 
-    var bobBundleWithoutOneTimePreKey = bobBundle with { PreKeys = [] };
-    var aliceThreeDh = XmppOmemoX3DhAgreement.InitiatorAgree(new XmppOmemoX3DhInitiatorAgreementRequest(
-        XmppAddress.Parse("alice@example.org"),
-        aliceIdentity,
-        aliceEphemeral,
-        XmppAddress.Parse("bob@example.org"),
-        bobBundleWithoutOneTimePreKey));
-    var bobThreeDh = XmppOmemoX3DhAgreement.ResponderAgree(new XmppOmemoX3DhResponderAgreementRequest(
-        XmppAddress.Parse("bob@example.org"),
-        bobIdentity,
-        bobSignedPreKey,
-        XmppAddress.Parse("alice@example.org"),
-        aliceIdentity.PublicKey,
-        aliceEphemeral.PublicKey));
-
-    Equal(3, aliceThreeDh.DhPlan.Count);
-    Equal(Convert.ToBase64String(aliceThreeDh.SharedSecret), Convert.ToBase64String(bobThreeDh.SharedSecret));
-    False(Convert.ToBase64String(aliceAgreement.SharedSecret) == Convert.ToBase64String(aliceThreeDh.SharedSecret));
+    var noPrekey = Throws<InvalidOperationException>(() => XmppOmemoX3DhAgreement.InitiatorAgree(new XmppOmemoX3DhInitiatorAgreementRequest(
+        XmppAddress.Parse("alice@example.org"), aliceIdentity, aliceEphemeral,
+        XmppAddress.Parse("bob@example.org"), bobBundle with { PreKeys = [] })));
+    True(noPrekey.Message.Contains("one-time pre-key", StringComparison.Ordinal));
+    Throws<InvalidOperationException>(() => XmppOmemoX3DhAgreement.ResponderAgree(new XmppOmemoX3DhResponderAgreementRequest(
+        XmppAddress.Parse("bob@example.org"), bobIdentity, bobSignedPreKey,
+        XmppAddress.Parse("alice@example.org"), aliceIdentity.PublicKey, aliceEphemeral.PublicKey)));
+    Equal(64, aliceAgreement.AssociatedData.Length);
 
     var mismatch = Throws<InvalidOperationException>(() =>
         XmppOmemoX3DhAgreement.ResponderAgree(new XmppOmemoX3DhResponderAgreementRequest(
@@ -869,9 +862,9 @@ static void XmppOmemoDoubleRatchetEncryptsBidirectionalMessages()
     var keyTransport = XmppOmemoDoubleRatchet.CreateKeyTransport(
         42,
         aliceFirst.Message,
-        isPreKey: true,
+        isPreKey: false,
         XmppAddress.Parse("bob@example.org"));
-    True(keyTransport.IsPreKey);
+    False(keyTransport.IsPreKey);
     True(XmppOmemoDoubleRatchet.TryParseKeyTransport(keyTransport, out var parsedTransportMessage));
     Equal(aliceFirst.Message.Header.RatchetPublicKey, parsedTransportMessage!.Header.RatchetPublicKey);
     Equal(aliceFirst.Message.CipherText, parsedTransportMessage.CipherText);

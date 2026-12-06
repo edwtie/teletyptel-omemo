@@ -38,7 +38,7 @@ final class XmppOmemo
             $devices .= '<device' . XmppXml::attributes(['xmlns' => self::NAMESPACE, 'id' => $deviceId]) . '/>';
         }
 
-        return XmppPersonalEventing::publishRequest($id, self::DEVICE_LIST_NODE, 'current', $devices . '</devices>');
+        return XmppPersonalEventing::publishRequest($id, self::DEVICE_LIST_NODE, 'current', $devices . '</devices>', null, ['pubsub#access_model' => 'open']);
     }
 
     /**
@@ -52,7 +52,8 @@ final class XmppOmemo
      */
     public static function bundlePublish(string $id, int $deviceId, array $bundle): string
     {
-        return XmppPersonalEventing::publishRequest($id, self::BUNDLES_NODE, (string)$deviceId, self::bundleElement($bundle));
+        return XmppPersonalEventing::publishRequest($id, self::BUNDLES_NODE, (string)$deviceId, self::bundleElement($bundle), null,
+            ['pubsub#access_model' => 'open', 'pubsub#max_items' => 'max']);
     }
 
     /**
@@ -76,20 +77,20 @@ final class XmppOmemo
         usort($preKeys, static fn (array $left, array $right): int => ((int)$left['id']) <=> ((int)$right['id']));
 
         $xml = '<bundle xmlns="' . self::NAMESPACE . '">'
-            . '<signedPreKeyPublic' . XmppXml::attributes(['xmlns' => self::NAMESPACE, 'signedPreKeyId' => (int)$bundle['signedPreKeyId']]) . '>'
+            . '<spk' . XmppXml::attributes(['xmlns' => self::NAMESPACE, 'id' => (int)$bundle['signedPreKeyId']]) . '>'
             . XmppXml::escape((string)$bundle['signedPreKeyPublic'])
-            . '</signedPreKeyPublic>'
-            . XmppXml::textElement('signedPreKeySignature', self::NAMESPACE, (string)$bundle['signedPreKeySignature'])
-            . XmppXml::textElement('identityKey', self::NAMESPACE, (string)$bundle['identityKey'])
+            . '</spk>'
+            . XmppXml::textElement('spks', self::NAMESPACE, (string)$bundle['signedPreKeySignature'])
+            . XmppXml::textElement('ik', self::NAMESPACE, (string)$bundle['identityKey'])
             . '<prekeys xmlns="' . self::NAMESPACE . '">';
 
         foreach ($preKeys as $preKey) {
             if (!isset($preKey['id'], $preKey['publicKey']) || trim((string)$preKey['publicKey']) === '') {
                 throw new InvalidArgumentException('OMEMO pre-keys require id and publicKey.');
             }
-            $xml .= '<preKeyPublic' . XmppXml::attributes(['xmlns' => self::NAMESPACE, 'preKeyId' => (int)$preKey['id']]) . '>'
+            $xml .= '<pk' . XmppXml::attributes(['xmlns' => self::NAMESPACE, 'id' => (int)$preKey['id']]) . '>'
                 . XmppXml::escape((string)$preKey['publicKey'])
-                . '</preKeyPublic>';
+                . '</pk>';
         }
 
         return $xml . '</prekeys></bundle>';
@@ -224,21 +225,21 @@ final class XmppOmemo
             return null;
         }
 
-        $signedPreKey = $xpath->query('omemo:signedPreKeyPublic', $bundle)->item(0);
-        $signature = $xpath->query('omemo:signedPreKeySignature', $bundle)->item(0);
-        $identityKey = $xpath->query('omemo:identityKey', $bundle)->item(0);
+        $signedPreKey = $xpath->query('omemo:spk', $bundle)->item(0);
+        $signature = $xpath->query('omemo:spks', $bundle)->item(0);
+        $identityKey = $xpath->query('omemo:ik', $bundle)->item(0);
         if (!$signedPreKey instanceof DOMElement
             || !$signature instanceof DOMElement
             || !$identityKey instanceof DOMElement
-            || $signedPreKey->getAttribute('signedPreKeyId') === '') {
+            || $signedPreKey->getAttribute('id') === '') {
             return null;
         }
 
         $preKeys = [];
-        foreach ($xpath->query('omemo:prekeys/omemo:preKeyPublic', $bundle) ?: [] as $preKey) {
-            if ($preKey instanceof DOMElement && $preKey->getAttribute('preKeyId') !== '') {
+        foreach ($xpath->query('omemo:prekeys/omemo:pk', $bundle) ?: [] as $preKey) {
+            if ($preKey instanceof DOMElement && $preKey->getAttribute('id') !== '') {
                 $preKeys[] = [
-                    'id' => (int)$preKey->getAttribute('preKeyId'),
+                    'id' => (int)$preKey->getAttribute('id'),
                     'publicKey' => trim($preKey->textContent),
                 ];
             }
@@ -246,7 +247,7 @@ final class XmppOmemo
 
         return [
             'signedPreKeyPublic' => trim($signedPreKey->textContent),
-            'signedPreKeyId' => (int)$signedPreKey->getAttribute('signedPreKeyId'),
+            'signedPreKeyId' => (int)$signedPreKey->getAttribute('id'),
             'signedPreKeySignature' => trim($signature->textContent),
             'identityKey' => trim($identityKey->textContent),
             'preKeys' => $preKeys,

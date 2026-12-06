@@ -1,3 +1,5 @@
+> Historical document: this predates the 2026-12-06 fixes. For the current candidate, test coverage and remaining release conditions, see [OMEMO2_AUDIT_CANDIDATE.md](OMEMO2_AUDIT_CANDIDATE.md).
+
 # OMEMO Double Ratchet Internal Audit
 
 This is an internal engineering audit note, not an independent cryptographic

@@ -38,6 +38,8 @@ public static class XmppOmemoX3Dh
     {
         ArgumentNullException.ThrowIfNull(bundle);
         var issues = new List<string>();
+        if (bundle.SignedPreKeyId == 0 || bundle.SignedPreKeyId > int.MaxValue)
+            issues.Add("invalid signedPreKeyId");
 
         AddBase64Issue(issues, bundle.IdentityKey, "identityKey");
         AddBase64Issue(issues, bundle.SignedPreKeyPublic, "signedPreKeyPublic");
@@ -55,6 +57,7 @@ public static class XmppOmemoX3Dh
 
         foreach (var preKey in bundle.PreKeys)
         {
+            if (preKey.Id == 0 || preKey.Id > int.MaxValue) issues.Add("invalid preKeyId");
             AddBase64Issue(issues, preKey.PublicKey, $"preKeyPublic {preKey.Id}");
         }
 
@@ -66,22 +69,18 @@ public static class XmppOmemoX3Dh
 
     public static byte[] CreateAssociatedData(
         string aliceIdentityKey,
-        string bobIdentityKey,
-        params string[] additionalIdentityText)
+        string bobIdentityKey)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(aliceIdentityKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(bobIdentityKey);
 
         var alice = Convert.FromBase64String(aliceIdentityKey);
         var bob = Convert.FromBase64String(bobIdentityKey);
-        var additional = additionalIdentityText.Length == 0
-            ? []
-            : Encoding.UTF8.GetBytes(string.Join("\n", additionalIdentityText));
-
-        var result = new byte[alice.Length + bob.Length + additional.Length];
+        if (alice.Length != 32 || bob.Length != 32)
+            throw new ArgumentException("OMEMO 2 associated data requires two 32-byte identity keys.");
+        var result = new byte[64];
         alice.CopyTo(result, 0);
         bob.CopyTo(result, alice.Length);
-        additional.CopyTo(result, alice.Length + bob.Length);
         return result;
     }
 

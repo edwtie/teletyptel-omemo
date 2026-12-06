@@ -34,21 +34,25 @@ final class XmppOmemoProtobuf
     {
         $pos = 0;
         $length = strlen($data);
+        $seen = [];
         $n = 0;
         $pn = 0;
         $dhPub = '';
         $ciphertext = null;
         while ($pos < $length) {
             [$field, $wire] = self::readTag($data, $pos);
+            if (isset($seen[$field])) throw new InvalidArgumentException("Duplicate protobuf field.");
+            $seen[$field] = true;
             switch ($field) {
-                case 1: $n = self::readVarint($data, $pos); break;
-                case 2: $pn = self::readVarint($data, $pos); break;
-                case 3: $dhPub = self::readBytes($data, $pos); break;
-                case 4: $ciphertext = self::readBytes($data, $pos); break;
+                case 1: self::requireWire($wire, 0); $n = self::readVarint($data, $pos); if ($n > 0xffffffff) throw new InvalidArgumentException("Counter overflow."); break;
+                case 2: self::requireWire($wire, 0); $pn = self::readVarint($data, $pos); if ($pn > 0xffffffff) throw new InvalidArgumentException("Counter overflow."); break;
+                case 3: self::requireWire($wire, 2); $dhPub = self::readBytes($data, $pos); break;
+                case 4: self::requireWire($wire, 2); $ciphertext = self::readBytes($data, $pos); break;
                 default: self::skip($data, $pos, $wire); break;
             }
         }
 
+        foreach ([1, 2, 3] as $required) if (!isset($seen[$required])) throw new InvalidArgumentException('Incomplete ratchet message.');
         return ['n' => $n, 'pn' => $pn, 'dhPub' => $dhPub, 'ciphertext' => $ciphertext];
     }
 
@@ -64,17 +68,21 @@ final class XmppOmemoProtobuf
     {
         $pos = 0;
         $length = strlen($data);
+        $seen = [];
         $mac = '';
         $message = '';
         while ($pos < $length) {
             [$field, $wire] = self::readTag($data, $pos);
+            if (isset($seen[$field])) throw new InvalidArgumentException("Duplicate protobuf field.");
+            $seen[$field] = true;
             switch ($field) {
-                case 1: $mac = self::readBytes($data, $pos); break;
-                case 2: $message = self::readBytes($data, $pos); break;
+                case 1: self::requireWire($wire, 2); $mac = self::readBytes($data, $pos); break;
+                case 2: self::requireWire($wire, 2); $message = self::readBytes($data, $pos); break;
                 default: self::skip($data, $pos, $wire); break;
             }
         }
 
+        foreach ([1, 2] as $required) if (!isset($seen[$required])) throw new InvalidArgumentException('Incomplete authenticated message.');
         return ['mac' => $mac, 'message' => $message];
     }
 
@@ -87,8 +95,33 @@ final class XmppOmemoProtobuf
             . self::bytesField(5, $message);
     }
 
+    public static function decodeKeyExchange(string $data): array
+    {
+        $pos = 0; $fields = []; $seen = [];
+        while ($pos < strlen($data)) {
+            [$field, $wire] = self::readTag($data, $pos);
+            if (isset($seen[$field])) throw new InvalidArgumentException('Duplicate protobuf field.');
+            $seen[$field] = true;
+            if ($field === 1 || $field === 2) {
+                self::requireWire($wire, 0); $fields[$field] = self::readVarint($data, $pos);
+            } elseif ($field >= 3 && $field <= 5) {
+                self::requireWire($wire, 2); $fields[$field] = self::readBytes($data, $pos);
+            } else self::skip($data, $pos, $wire);
+        }
+        foreach ([1, 2, 3, 4, 5] as $required) if (!isset($fields[$required])) throw new InvalidArgumentException('Incomplete key exchange.');
+        if ($fields[1] < 1 || $fields[1] > 0x7fffffff || $fields[2] < 1 || $fields[2] > 0x7fffffff)
+            throw new InvalidArgumentException('Invalid prekey id.');
+        return ['preKeyId' => $fields[1], 'signedPreKeyId' => $fields[2], 'identityKey' => $fields[3], 'ephemeralKey' => $fields[4], 'message' => $fields[5]];
+    }
+
+    private static function requireWire(int $actual, int $expected): void
+    {
+        if ($actual !== $expected) throw new InvalidArgumentException('Wrong protobuf wire type.');
+    }
+
     private static function uint32Field(int $field, int $value): string
     {
+        if ($value < 0 || $value > 0xffffffff) throw new InvalidArgumentException('uint32 out of range.');
         return self::varint(($field << 3) | 0) . self::varint($value);
     }
 
@@ -114,7 +147,9 @@ final class XmppOmemoProtobuf
      */
     private static function readTag(string $data, int &$pos): array
     {
+        if (strlen($data) > 1024 * 1024) throw new InvalidArgumentException('Oversized OMEMO protobuf.');
         $tag = self::readVarint($data, $pos);
+        if (($tag >> 3) < 1 || ($tag >> 3) >= (1 << 29)) throw new InvalidArgumentException('Invalid protobuf tag.');
 
         return [$tag >> 3, $tag & 0x7];
     }
@@ -130,6 +165,7 @@ final class XmppOmemoProtobuf
             }
 
             $byte = ord($data[$pos++]);
+            if ($shift >= 63) throw new InvalidArgumentException('Varint overflow.');
             $result |= ($byte & 0x7f) << $shift;
             if (($byte & 0x80) === 0) {
                 return $result;
@@ -164,5 +200,6 @@ final class XmppOmemoProtobuf
             case 5: $pos += 4; break;
             default: throw new InvalidArgumentException('Unsupported protobuf wire type ' . $wire . '.');
         }
+        if ($pos > strlen($data)) throw new InvalidArgumentException('Truncated fixed field.');
     }
 }

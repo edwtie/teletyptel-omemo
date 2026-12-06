@@ -23,9 +23,7 @@ public static class XmppOmemoDoubleRatchet
     // encrypt-then-MAC. HKDF-SHA-256 expands the message key into 80 bytes: a
     // 32-byte AES key, a 32-byte HMAC key and a 16-byte IV. The HMAC over
     // associated-data||ciphertext is truncated to 16 bytes.
-    // NOTE (OMEMO-interop): the root KDF label (RootInfo) and X3DH still use
-    // TeleTypTel-internal strings; full wire interop needs those aligned to the
-    // spec too (a separate, session-level step).
+    // RootInfo and MessageInfo are the XEP-0384 OMEMO 2 labels.
     private const int MessageEncryptionKeySize = 32;
     private const int MessageAuthenticationKeySize = 32;
     private const int MessageIvSize = 16;
@@ -178,18 +176,20 @@ public static class XmppOmemoDoubleRatchet
         uint recipientDeviceId,
         XmppOmemoDoubleRatchetMessage message,
         bool isPreKey = false,
-        XmppAddress? recipientJid = null)
+        XmppAddress? recipientJid = null,
+        XmppOmemoProtoKeyExchange? keyExchange = null)
     {
         ArgumentNullException.ThrowIfNull(message);
-        var envelope = new XmppOmemoDoubleRatchetKeyEnvelope(
-            HeaderVersion,
-            message.Header.RatchetPublicKey,
-            message.Header.PreviousSendingChainLength,
-            message.Header.MessageNumber,
-            message.CipherText);
+        if (recipientDeviceId == 0 || recipientDeviceId > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(recipientDeviceId));
+        var wire = Convert.FromBase64String(message.CipherText);
+        _ = XmppOmemoProtobuf.DecodeAuthenticatedMessage(wire);
+        if (isPreKey) {
+            if (keyExchange is null) throw new ArgumentException("kex=true requires the full OMEMOKeyExchange header.", nameof(keyExchange));
+            wire = XmppOmemoProtobuf.EncodeKeyExchange(keyExchange with { Message = wire });
+        } else if (keyExchange is not null) throw new ArgumentException("Unexpected key exchange header.", nameof(keyExchange));
         return new XmppOmemoKeyTransport(
             recipientDeviceId,
-            Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(envelope, JsonOptions)),
+            Convert.ToBase64String(wire),
             isPreKey,
             recipientJid);
     }
@@ -203,21 +203,14 @@ public static class XmppOmemoDoubleRatchet
 
         try
         {
-            var envelopeJson = Convert.FromBase64String(keyTransport.CipherText);
-            var envelope = JsonSerializer.Deserialize<XmppOmemoDoubleRatchetKeyEnvelope>(envelopeJson, JsonOptions);
-            if (envelope is null || envelope.Version != HeaderVersion)
-            {
-                return false;
-            }
-
-            DecodeKey(envelope.RatchetPublicKey, XmppOmemoX3DhAgreement.X25519KeySize, nameof(envelope.RatchetPublicKey));
-            _ = Convert.FromBase64String(envelope.CipherText);
+            var wire = Convert.FromBase64String(keyTransport.CipherText);
+            if (keyTransport.IsPreKey) wire = XmppOmemoProtobuf.DecodeKeyExchange(wire).Message;
+            var authenticated = XmppOmemoProtobuf.DecodeAuthenticatedMessage(wire);
+            var header = XmppOmemoProtobuf.DecodeMessage(authenticated.Message);
+            if (authenticated.Mac.Length != 16 || header.DhPub.Length != 32 || header.Ciphertext is null) return false;
             message = new XmppOmemoDoubleRatchetMessage(
                 new XmppOmemoDoubleRatchetHeader(
-                    envelope.RatchetPublicKey,
-                    envelope.PreviousSendingChainLength,
-                    envelope.MessageNumber),
-                envelope.CipherText);
+                    Convert.ToBase64String(header.DhPub), header.Pn, header.N), Convert.ToBase64String(wire));
             return true;
         }
         catch (Exception ex) when (ex is FormatException or JsonException or ArgumentException)

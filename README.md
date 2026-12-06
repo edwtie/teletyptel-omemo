@@ -33,7 +33,7 @@ tegen de canonieke twomemo-referentie.
 ## Bouwen en testen
 
 ```sh
-# C# — bouwen en de OMEMO-tests draaien (20 tests)
+# C# — bouwen en de OMEMO-tests draaien (24 testgroepen)
 dotnet build csharp/src/Teletyptel.Omemo.csproj
 dotnet run --project csharp/tests/Teletyptel.Omemo.Tests.csproj
 
@@ -46,11 +46,17 @@ python tools/omemo-twomemo-oracle.py
 
 ## Status
 
-De crypto staat op de OMEMO-2-standaard en is op wire-niveau geverifieerd, maar is
-**nog niet onafhankelijk ge-audit**. Gebruik in productie pas na die audit. Zie
-`docs/OMEMO_NAAR_PRODUCTIE.md` voor de resterende stappen en
-`docs/AUDIT_ACHTERGROND.md` voor de audit-aanpak en het precedent (Conversations /
-Radically Open Security).
+De vier gevonden protocolproblemen zijn hersteld in de auditkandidaat van
+6 december 2026. Volledige sessies en live XMPP-uitwisseling zijn getest tegen
+een onafhankelijke Twomemo-stack, inclusief versleutelde RTT in beide richtingen.
+Zie [auditkandidaat en reproduceerbare tests](docs/OMEMO2_AUDIT_CANDIDATE.md)
+voor de precieze testdekking, migratie en resterende voorwaarden.
+
+De code is **nog niet onafhankelijk geaudit**. De auditbackend blijft expliciet
+geblokkeerd voor productie. Duurzame transactionele sessieopslag en de integratie
+in de uiteindelijke Messenger vallen buiten deze zelfstandige libraryproef.
+De oudere ontwerpdocumenten beschrijven historische stappen; het bovenstaande
+auditdocument beschrijft deze kandidaat.
 
 ## Licentie
 

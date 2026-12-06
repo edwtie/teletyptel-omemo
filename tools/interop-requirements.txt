@@ -1,0 +1,2 @@
+twomemo[xml]==2.1.0
+slixmpp==1.18.0
