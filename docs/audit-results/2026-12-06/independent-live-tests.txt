@@ -1,0 +1,5 @@
+PASS: 24 complete C# <-> Twomemo 2.1.0 session/wire/SCE checks; both initiation directions
+Using slower stringprep, consider using cargo to build the faster version in rust.
+LIVE connected: tt@localhost/omemo-audit
+LIVE connected: python@localhost/omemo-audit
+PASS: 15 live XMPP/PEP/SCE/bodyless-RTT checks; C# and independent Slixmpp/Twomemo client; both initiation directions

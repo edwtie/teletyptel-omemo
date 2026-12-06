@@ -75,7 +75,7 @@ The exact Docker setup, PHP checks and cleanup commands are in
 this disposable fixture disables TLS and permits plaintext authentication only
 within the loopback test setup. It must not be used as a production config.
 
-Observed results on 2026-12-06:
+Observed results on 2026-12-06 ([captured local test logs](audit-results/2026-12-06/README.md)):
 
 | Check | Result |
 | --- | --- |

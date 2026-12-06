@@ -1,0 +1,15 @@
+No syntax errors detected in /src/php/lib/Xmpp/XmppAutoload.php
+No syntax errors detected in /src/php/lib/Xmpp/XmppDataForm.php
+No syntax errors detected in /src/php/lib/Xmpp/XmppJid.php
+No syntax errors detected in /src/php/lib/Xmpp/XmppOmemo.php
+No syntax errors detected in /src/php/lib/Xmpp/XmppOmemoDoubleRatchet.php
+No syntax errors detected in /src/php/lib/Xmpp/XmppOmemoProtobuf.php
+No syntax errors detected in /src/php/lib/Xmpp/XmppOmemoX3Dh.php
+No syntax errors detected in /src/php/lib/Xmpp/XmppPersonalEventing.php
+No syntax errors detected in /src/php/lib/Xmpp/XmppPubSub.php
+No syntax errors detected in /src/php/lib/Xmpp/XmppStanza.php
+No syntax errors detected in /src/php/lib/Xmpp/XmppXml.php
+No syntax errors detected in /src/php/tests/omemo-audit-readiness.php
+No syntax errors detected in /src/php/tests/omemo-protobuf-smoke.php
+PHP OMEMO protobuf smoke OK
+PASS: 17 PHP audit readiness checks (libsodium X3DH, signatures, protobuf transport, negative cases and bundle XML)
