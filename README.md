@@ -33,8 +33,9 @@ tegen de canonieke twomemo-referentie.
 ## Bouwen en testen
 
 ```sh
-# C#
+# C# — bouwen en de OMEMO-tests draaien (20 tests)
 dotnet build csharp/src/Teletyptel.Omemo.csproj
+dotnet run --project csharp/tests/Teletyptel.Omemo.Tests.csproj
 
 # PHP smoke-test
 php php/tests/omemo-protobuf-smoke.php
@@ -47,7 +48,9 @@ python tools/omemo-twomemo-oracle.py
 
 De crypto staat op de OMEMO-2-standaard en is op wire-niveau geverifieerd, maar is
 **nog niet onafhankelijk ge-audit**. Gebruik in productie pas na die audit. Zie
-`docs/OMEMO_NAAR_PRODUCTIE.md` voor de resterende stappen.
+`docs/OMEMO_NAAR_PRODUCTIE.md` voor de resterende stappen en
+`docs/AUDIT_ACHTERGROND.md` voor de audit-aanpak en het precedent (Conversations /
+Radically Open Security).
 
 ## Licentie
 
