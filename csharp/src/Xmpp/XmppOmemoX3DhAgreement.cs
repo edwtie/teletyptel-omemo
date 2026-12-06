@@ -33,6 +33,7 @@ public static class XmppOmemoX3DhAgreement
         uint? preKeyId = null,
         SecureRandom? random = null)
     {
+        if (keyUse == XmppOmemoX25519KeyUse.Identity) return XmppOmemoIdentity.Generate(random);
         var privateKey = new byte[X25519KeySize];
         X25519.GeneratePrivateKey(random ?? new SecureRandom(), privateKey);
         var publicKey = new byte[X25519KeySize];
@@ -58,7 +59,7 @@ public static class XmppOmemoX3DhAgreement
         var identityPrivate = DecodePrivateKey(request.LocalIdentityKeyPair, XmppOmemoX25519KeyUse.Identity);
         var identityPublic = DecodePublicKey(request.LocalIdentityKeyPair);
         var ephemeralPrivate = DecodePrivateKey(request.LocalEphemeralKeyPair, XmppOmemoX25519KeyUse.Ephemeral);
-        var remoteIdentityPublic = DecodePublicKey(request.RemoteBundle.IdentityKey, "remote identityKey");
+        var remoteIdentityPublic = XmppOmemoIdentity.ToCurvePublic(request.RemoteBundle.IdentityKey);
         var remoteSignedPreKeyPublic = DecodePublicKey(request.RemoteBundle.SignedPreKeyPublic, "remote signedPreKeyPublic");
         var selectedPreKey = SelectPreKey(request.RemoteBundle, request.RemoteOneTimePreKeyId);
         var remoteOneTimePreKeyPublic = selectedPreKey is null
@@ -77,12 +78,11 @@ public static class XmppOmemoX3DhAgreement
         }
 
         var parameters = request.Parameters ?? XmppOmemoX3DhParameters.Default;
+        RequireOmemoParameters(parameters);
         var sharedSecret = XmppOmemoX3Dh.DeriveSharedSecret(dhOutputs, parameters);
         var associatedData = XmppOmemoX3Dh.CreateAssociatedData(
-            Convert.ToBase64String(identityPublic),
-            request.RemoteBundle.IdentityKey,
-            request.LocalAccount.Bare,
-            request.RemoteAccount.Bare);
+            request.LocalIdentityKeyPair.PublicKey,
+            request.RemoteBundle.IdentityKey);
 
         return new XmppOmemoX3DhAgreementResult(
             sharedSecret,
@@ -100,10 +100,12 @@ public static class XmppOmemoX3DhAgreement
         var identityPrivate = DecodePrivateKey(request.LocalIdentityKeyPair, XmppOmemoX25519KeyUse.Identity);
         var identityPublic = DecodePublicKey(request.LocalIdentityKeyPair);
         var signedPreKeyPrivate = DecodePrivateKey(request.LocalSignedPreKeyPair, XmppOmemoX25519KeyUse.SignedPreKey);
-        var remoteIdentityPublic = DecodePublicKey(request.RemoteIdentityPublicKey, "remote identity public key");
+        var remoteIdentityPublic = XmppOmemoIdentity.ToCurvePublic(request.RemoteIdentityPublicKey);
         var remoteEphemeralPublic = DecodePublicKey(request.RemoteEphemeralPublicKey, "remote ephemeral public key");
 
         byte[]? oneTimePreKeyPrivate = null;
+        if (request.LocalOneTimePreKeyPair is null || request.OneTimePreKeyId is null)
+            throw new InvalidOperationException("OMEMO 2 requires a one-time pre-key.");
         if (request.LocalOneTimePreKeyPair is not null)
         {
             if (request.OneTimePreKeyId is not null && request.LocalOneTimePreKeyPair.PreKeyId != request.OneTimePreKeyId)
@@ -126,12 +128,11 @@ public static class XmppOmemoX3DhAgreement
         }
 
         var parameters = request.Parameters ?? XmppOmemoX3DhParameters.Default;
+        RequireOmemoParameters(parameters);
         var sharedSecret = XmppOmemoX3Dh.DeriveSharedSecret(dhOutputs, parameters);
         var associatedData = XmppOmemoX3Dh.CreateAssociatedData(
             request.RemoteIdentityPublicKey,
-            Convert.ToBase64String(identityPublic),
-            request.RemoteAccount.Bare,
-            request.LocalAccount.Bare);
+            request.LocalIdentityKeyPair.PublicKey);
 
         return new XmppOmemoX3DhAgreementResult(
             sharedSecret,
@@ -146,10 +147,10 @@ public static class XmppOmemoX3DhAgreement
     {
         if (!request.RequireSignedPreKeyVerification)
         {
-            return null;
+            throw new InvalidOperationException("OMEMO 2 requires signed pre-key verification.");
         }
 
-        var verifier = request.SignedPreKeyVerifier ?? XmppOmemoUnavailableSignedPreKeyVerifier.Instance;
+        var verifier = request.SignedPreKeyVerifier ?? XmppOmemoEd25519SignedPreKeyVerifier.Instance;
         var verification = verifier.Verify(new XmppOmemoSignedPreKeyVerificationRequest(
             request.RemoteAccount,
             request.RemoteBundle.IdentityKey,
@@ -166,12 +167,6 @@ public static class XmppOmemoX3DhAgreement
                 $"OMEMO signed pre-key verification failed using {verification.VerifierName}: {reason}");
         }
 
-        if (!verifier.IsAudited || !verification.UsedAuditedVerifier)
-        {
-            throw new InvalidOperationException(
-                $"OMEMO signed pre-key verification requires an audited verifier; {verifier.Name} is not production-ready.");
-        }
-
         return verification;
     }
 
@@ -179,7 +174,8 @@ public static class XmppOmemoX3DhAgreement
     {
         if (requestedPreKeyId is null)
         {
-            return bundle.PreKeys.OrderBy(preKey => preKey.Id).FirstOrDefault();
+            if (bundle.PreKeys.Count == 0) throw new InvalidOperationException("OMEMO 2 requires a one-time pre-key.");
+            return bundle.PreKeys[RandomNumberGenerator.GetInt32(bundle.PreKeys.Count)];
         }
 
         var selected = bundle.PreKeys.FirstOrDefault(preKey => preKey.Id == requestedPreKeyId.Value);
@@ -202,6 +198,12 @@ public static class XmppOmemoX3DhAgreement
         return output;
     }
 
+    private static void RequireOmemoParameters(XmppOmemoX3DhParameters parameters)
+    {
+        if (parameters.Curve != XmppOmemoX3DhCurve.X25519 || parameters.Hash != XmppOmemoX3DhHash.Sha256
+            || parameters.Info != "OMEMO X3DH") throw new ArgumentException("Unsupported OMEMO 2 X3DH parameters.");
+    }
+
     private static byte[] DecodePrivateKey(XmppOmemoX25519KeyPair keyPair, XmppOmemoX25519KeyUse expectedUse)
     {
         if (keyPair.KeyUse != expectedUse)
@@ -209,12 +211,14 @@ public static class XmppOmemoX3DhAgreement
             throw new InvalidOperationException($"Expected {expectedUse} key pair, got {keyPair.KeyUse}.");
         }
 
-        return DecodeX25519Key(keyPair.PrivateKey, $"{expectedUse} private key");
+        return expectedUse == XmppOmemoX25519KeyUse.Identity ? XmppOmemoIdentity.ToCurvePrivate(keyPair)
+            : DecodeX25519Key(keyPair.PrivateKey, $"{expectedUse} private key");
     }
 
     private static byte[] DecodePublicKey(XmppOmemoX25519KeyPair keyPair)
     {
-        return DecodeX25519Key(keyPair.PublicKey, $"{keyPair.KeyUse} public key");
+        return keyPair.KeyUse == XmppOmemoX25519KeyUse.Identity ? XmppOmemoIdentity.ToCurvePublic(keyPair.PublicKey)
+            : DecodeX25519Key(keyPair.PublicKey, $"{keyPair.KeyUse} public key");
     }
 
     private static byte[] DecodePublicKey(string value, string name)
@@ -255,7 +259,8 @@ public sealed record XmppOmemoX25519KeyPair(
     string PublicKey,
     string PrivateKey,
     XmppOmemoX25519KeyUse KeyUse,
-    uint? PreKeyId = null);
+    uint? PreKeyId = null,
+    string? Algorithm = null);
 
 public sealed record XmppOmemoX3DhInitiatorAgreementRequest(
     XmppAddress LocalAccount,
@@ -264,7 +269,7 @@ public sealed record XmppOmemoX3DhInitiatorAgreementRequest(
     XmppAddress RemoteAccount,
     XmppOmemoBundle RemoteBundle,
     uint? RemoteOneTimePreKeyId = null,
-    bool RequireSignedPreKeyVerification = false,
+    bool RequireSignedPreKeyVerification = true,
     IXmppOmemoSignedPreKeyVerifier? SignedPreKeyVerifier = null,
     XmppOmemoX3DhParameters? Parameters = null);
 

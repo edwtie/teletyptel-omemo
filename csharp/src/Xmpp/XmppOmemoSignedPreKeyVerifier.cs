@@ -9,6 +9,24 @@ public interface IXmppOmemoSignedPreKeyVerifier
     XmppOmemoSignedPreKeyVerification Verify(XmppOmemoSignedPreKeyVerificationRequest request);
 }
 
+public sealed class XmppOmemoEd25519SignedPreKeyVerifier : IXmppOmemoSignedPreKeyVerifier
+{
+    public static XmppOmemoEd25519SignedPreKeyVerifier Instance { get; } = new();
+    public string Name => "BouncyCastle-Ed25519";
+    // Cryptographic verification is implemented. External product audit is a
+    // separate release requirement and must never be inferred from this class.
+    public bool IsAudited => false;
+    public XmppOmemoSignedPreKeyVerification Verify(XmppOmemoSignedPreKeyVerificationRequest request)
+    {
+        try {
+            return XmppOmemoIdentity.Verify(Convert.FromBase64String(request.IdentityKey),
+                    Convert.FromBase64String(request.SignedPreKeyPublic), Convert.FromBase64String(request.SignedPreKeySignature))
+                ? XmppOmemoSignedPreKeyVerification.Verified(Name, usedAuditedVerifier: false)
+                : XmppOmemoSignedPreKeyVerification.Failed("Invalid signed pre-key signature.", Name);
+        } catch (FormatException) { return XmppOmemoSignedPreKeyVerification.Failed("Malformed signed pre-key.", Name); }
+    }
+}
+
 public sealed class XmppOmemoUnavailableSignedPreKeyVerifier : IXmppOmemoSignedPreKeyVerifier
 {
     public static XmppOmemoUnavailableSignedPreKeyVerifier Instance { get; } = new();
@@ -38,7 +56,7 @@ public sealed record XmppOmemoSignedPreKeyVerification(
     string VerifierName,
     string? FailureReason = null)
 {
-    public static XmppOmemoSignedPreKeyVerification Verified(string verifierName, bool usedAuditedVerifier = true)
+    public static XmppOmemoSignedPreKeyVerification Verified(string verifierName, bool usedAuditedVerifier = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(verifierName);
         return new XmppOmemoSignedPreKeyVerification(true, usedAuditedVerifier, verifierName);

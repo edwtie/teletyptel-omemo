@@ -235,67 +235,36 @@ final class XmppOmemoDoubleRatchet
      * @param array{header:array{ratchetPublicKey:string,previousSendingChainLength:int,messageNumber:int},cipherText:string} $message
      * @return array{recipientDeviceId:int,cipherText:string,isPreKey:bool,recipientJid:?string}
      */
-    public static function createKeyTransport(int $recipientDeviceId, array $message, bool $isPreKey = false, ?string $recipientJid = null): array
+    public static function createKeyTransport(int $recipientDeviceId, array $message, bool $isPreKey = false, ?string $recipientJid = null, ?array $keyExchange = null): array
     {
-        if ($recipientDeviceId < 0) {
-            throw new InvalidArgumentException('OMEMO recipient device id cannot be negative.');
-        }
-
+        if ($recipientDeviceId < 1 || $recipientDeviceId > 0x7fffffff) throw new InvalidArgumentException('Invalid OMEMO device id.');
         self::validateMessage($message);
-        $envelope = [
-            'version' => self::HEADER_VERSION,
-            'ratchetPublicKey' => $message['header']['ratchetPublicKey'],
-            'previousSendingChainLength' => (int)$message['header']['previousSendingChainLength'],
-            'messageNumber' => (int)$message['header']['messageNumber'],
-            'cipherText' => $message['cipherText'],
-        ];
-        $json = json_encode($envelope, JSON_UNESCAPED_SLASHES);
-        if (!is_string($json)) {
-            throw new RuntimeException('Double Ratchet key transport envelope could not be encoded.');
-        }
-
-        return [
-            'recipientDeviceId' => $recipientDeviceId,
-            'cipherText' => base64_encode($json),
-            'isPreKey' => $isPreKey,
-            'recipientJid' => $recipientJid,
-        ];
+        $wire = base64_decode($message['cipherText'], true);
+        if ($wire === false) throw new InvalidArgumentException('Invalid key transport.');
+        XmppOmemoProtobuf::decodeAuthenticatedMessage($wire);
+        if ($isPreKey) {
+            if ($keyExchange === null) throw new InvalidArgumentException('kex=true requires the full key exchange.');
+            $wire = XmppOmemoProtobuf::encodeKeyExchange($keyExchange['preKeyId'], $keyExchange['signedPreKeyId'],
+                $keyExchange['identityKey'], $keyExchange['ephemeralKey'], $wire);
+        } elseif ($keyExchange !== null) throw new InvalidArgumentException('Unexpected key exchange.');
+        return ['recipientDeviceId' => $recipientDeviceId, 'cipherText' => base64_encode($wire),
+            'isPreKey' => $isPreKey, 'recipientJid' => $recipientJid];
     }
 
-    /**
-     * @param array<string,mixed> $keyTransport
-     * @return array{header:array{ratchetPublicKey:string,previousSendingChainLength:int,messageNumber:int},cipherText:string}|null
-     */
     public static function tryParseKeyTransport(array $keyTransport): ?array
     {
         try {
-            if (!isset($keyTransport['cipherText']) || !is_string($keyTransport['cipherText'])) {
-                return null;
-            }
-
-            $json = base64_decode($keyTransport['cipherText'], true);
-            if ($json === false) {
-                return null;
-            }
-
-            $envelope = json_decode($json, true);
-            if (!is_array($envelope) || ($envelope['version'] ?? null) !== self::HEADER_VERSION) {
-                return null;
-            }
-
-            $message = [
-                'header' => [
-                    'ratchetPublicKey' => (string)$envelope['ratchetPublicKey'],
-                    'previousSendingChainLength' => (int)$envelope['previousSendingChainLength'],
-                    'messageNumber' => (int)$envelope['messageNumber'],
-                ],
-                'cipherText' => (string)$envelope['cipherText'],
-            ];
+            $wire = base64_decode((string)$keyTransport['cipherText'], true);
+            if ($wire === false) return null;
+            if ($keyTransport['isPreKey'] ?? false) $wire = XmppOmemoProtobuf::decodeKeyExchange($wire)['message'];
+            $auth = XmppOmemoProtobuf::decodeAuthenticatedMessage($wire);
+            $header = XmppOmemoProtobuf::decodeMessage($auth['message']);
+            if (strlen($auth['mac']) !== 16 || strlen($header['dhPub']) !== 32 || $header['ciphertext'] === null) return null;
+            $message = ['header' => ['ratchetPublicKey' => base64_encode($header['dhPub']),
+                'previousSendingChainLength' => $header['pn'], 'messageNumber' => $header['n']], 'cipherText' => base64_encode($wire)];
             self::validateMessage($message);
             return $message;
-        } catch (\Throwable) {
-            return null;
-        }
+        } catch (\Throwable) { return null; }
     }
 
     /**

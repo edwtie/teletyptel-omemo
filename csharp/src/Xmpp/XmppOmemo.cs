@@ -113,7 +113,11 @@ public static class XmppOmemo
         var header = encrypted?.Element(XName.Get("header", NamespaceName));
         if (encrypted is null
             || header is null
-            || !uint.TryParse((string?)header.Attribute("sid"), out var senderDeviceId))
+            || message.Elements(XName.Get("encrypted", NamespaceName)).Count() != 1
+            || encrypted.Elements(XName.Get("header", NamespaceName)).Count() != 1
+            || encrypted.Elements(XName.Get("payload", NamespaceName)).Count() > 1
+            || !uint.TryParse((string?)header.Attribute("sid"), out var senderDeviceId)
+            || senderDeviceId == 0 || senderDeviceId > int.MaxValue)
         {
             return false;
         }
@@ -248,6 +252,12 @@ public static class XmppOmemo
                 new XElement(XName.Get("item", PubSubNamespaceName),
                     new XAttribute("id", itemId),
                     new XElement(payload))));
+        XNamespace data = "jabber:x:data";
+        XElement Field(string name, string value) => new(data + "field", new XAttribute("var", name), new XElement(data + "value", value));
+        var type = Field("FORM_TYPE", "http://jabber.org/protocol/pubsub#publish-options"); type.SetAttributeValue("type", "hidden");
+        var form = new XElement(data + "x", new XAttribute("type", "submit"), type, Field("pubsub#access_model", "open"));
+        if (node == BundlesNode) form.Add(Field("pubsub#max_items", "max"));
+        pubsub.Add(new XElement(XName.Get("publish-options", PubSubNamespaceName), form));
         return new XmppIq(XmppIqType.Set, id, pubsub);
     }
 }
@@ -277,17 +287,17 @@ public sealed record XmppOmemoBundle(
     {
         return new XElement(XName.Get("bundle", XmppOmemo.NamespaceName),
             new XElement(
-                XName.Get("signedPreKeyPublic", XmppOmemo.NamespaceName),
-                new XAttribute("signedPreKeyId", SignedPreKeyId),
+                XName.Get("spk", XmppOmemo.NamespaceName),
+                new XAttribute("id", SignedPreKeyId),
                 SignedPreKeyPublic),
-            new XElement(XName.Get("signedPreKeySignature", XmppOmemo.NamespaceName), SignedPreKeySignature),
-            new XElement(XName.Get("identityKey", XmppOmemo.NamespaceName), IdentityKey),
+            new XElement(XName.Get("spks", XmppOmemo.NamespaceName), SignedPreKeySignature),
+            new XElement(XName.Get("ik", XmppOmemo.NamespaceName), IdentityKey),
             new XElement(
                 XName.Get("prekeys", XmppOmemo.NamespaceName),
                 PreKeys.OrderBy(preKey => preKey.Id)
                     .Select(preKey => new XElement(
-                        XName.Get("preKeyPublic", XmppOmemo.NamespaceName),
-                        new XAttribute("preKeyId", preKey.Id),
+                        XName.Get("pk", XmppOmemo.NamespaceName),
+                        new XAttribute("id", preKey.Id),
                         preKey.PublicKey))));
     }
 
@@ -299,11 +309,11 @@ public sealed record XmppOmemoBundle(
             return false;
         }
 
-        var signedPreKey = element.Element(XName.Get("signedPreKeyPublic", XmppOmemo.NamespaceName));
-        var signature = element.Element(XName.Get("signedPreKeySignature", XmppOmemo.NamespaceName))?.Value.Trim();
-        var identityKey = element.Element(XName.Get("identityKey", XmppOmemo.NamespaceName))?.Value.Trim();
+        var signedPreKey = element.Element(XName.Get("spk", XmppOmemo.NamespaceName));
+        var signature = element.Element(XName.Get("spks", XmppOmemo.NamespaceName))?.Value.Trim();
+        var identityKey = element.Element(XName.Get("ik", XmppOmemo.NamespaceName))?.Value.Trim();
         if (signedPreKey is null
-            || !uint.TryParse((string?)signedPreKey.Attribute("signedPreKeyId"), out var signedPreKeyId)
+            || !uint.TryParse((string?)signedPreKey.Attribute("id"), out var signedPreKeyId)
             || string.IsNullOrWhiteSpace(signature)
             || string.IsNullOrWhiteSpace(identityKey))
         {
@@ -311,8 +321,8 @@ public sealed record XmppOmemoBundle(
         }
 
         var preKeys = element
-            .Descendants(XName.Get("preKeyPublic", XmppOmemo.NamespaceName))
-            .Select(preKey => uint.TryParse((string?)preKey.Attribute("preKeyId"), out var id)
+            .Descendants(XName.Get("pk", XmppOmemo.NamespaceName))
+            .Select(preKey => uint.TryParse((string?)preKey.Attribute("id"), out var id)
                 ? new XmppOmemoPreKey(id, preKey.Value.Trim())
                 : null)
             .Where(preKey => preKey is not null)

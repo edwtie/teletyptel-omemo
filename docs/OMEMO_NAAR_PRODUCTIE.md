@@ -1,3 +1,5 @@
+> Historical document: this predates the 2026-12-06 fixes. For the current candidate, test coverage and remaining release conditions, see [OMEMO2_AUDIT_CANDIDATE.md](OMEMO2_AUDIT_CANDIDATE.md).
+
 # OMEMO naar productie — stappenplan
 
 **Doel:** OMEMO (XEP-0384) van *experimenteel* naar een eerlijke, publieke
