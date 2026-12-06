@@ -1,0 +1,20 @@
+# .NET
+bin/
+obj/
+*.user
+
+# PHP
+vendor/
+composer.lock
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editors / OS
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
